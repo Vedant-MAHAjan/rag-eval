@@ -80,9 +80,14 @@ def ingest(corpus: str, strategy: str, prefix: bool = True,
         t_embed = time.time() - t_embed
         idx = db.index_name(coll)
         conn.execute(f"DROP INDEX IF EXISTS {idx}")
+        # Default ef_construction=64 lost up to 3% of exact top-10 at 52k rows.
+        conn.execute("SET maintenance_work_mem = '512MB'")
+        conn.execute("SET max_parallel_maintenance_workers = 0")
         conn.execute(
             f"CREATE INDEX {idx} ON chunks USING hnsw "
-            f"(embedding vector_cosine_ops) WHERE collection = '{coll}'")
+            f"(embedding vector_cosine_ops) "
+            f"WITH (m = 16, ef_construction = 200) "
+            f"WHERE collection = '{coll}'")
     stats = {"collection": coll, "docs": len(docs), "chunks": len(rows),
              "embed_s": round(t_embed, 1),
              "total_s": round(time.time() - t0, 1)}

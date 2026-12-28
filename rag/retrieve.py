@@ -1,0 +1,98 @@
+"""Lexical, vector and hybrid retrieval over one chunk collection."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+import numpy as np
+from psycopg import sql
+from rank_bm25 import BM25Okapi
+
+from . import db
+
+_TOK = re.compile(r"\w+")
+STOP = frozenset(["a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "did", "do", "does", "for", "from", "had", "has", "have", "he", "her", "his", "how", "i", "if", "in", "into", "is", "it", "its", "of", "on", "or", "she", "so", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this", "to", "was", "were", "what", "when", "where", "which", "who", "whom", "why", "will", "with", "would", "you", "your", "about", "after", "before", "during", "between", "both", "either", "other"])
+
+
+def tokenize(text: str) -> list[str]:
+    return [t for t in _TOK.findall(text.lower()) if t not in STOP]
+
+
+@dataclass
+class Passage:
+    chunk_id: int
+    doc: str  # document ext_id
+    title: str
+    source: str | None
+    published_at: str | None
+    ctx_start: int
+    ctx_end: int
+    n_tokens: int
+    text: str  # the passage the generator sees
+    score: float = 0.0
+
+
+class Collection:
+    """In-memory view of one collection: passage metadata plus a BM25 index."""
+
+    def __init__(self, name: str, conn=None):
+        self.name = name
+        own = conn is None
+        conn = conn or db.connect()
+        rows = conn.execute(
+            """SELECT k.id, d.ext_id, d.title, d.source,
+                      to_char(d.published_at, 'YYYY-MM-DD'),
+                      k.ctx_start, k.ctx_end, k.n_tokens,
+                      substr(d.body, k.ctx_start + 1, k.ctx_end - k.ctx_start),
+                      k.index_text
+               FROM chunks k JOIN documents d ON d.id = k.doc_id
+               WHERE k.collection = %s ORDER BY k.id""", (name,)).fetchall()
+        if own:
+            conn.close()
+        if not rows:
+            raise ValueError(f"empty collection {name}")
+        self.ids = np.array([r[0] for r in rows])
+        self.meta = {r[0]: r[:9] for r in rows}
+        self._bm25 = BM25Okapi([tokenize(r[9]) for r in rows])
+
+    def passage(self, chunk_id: int, score: float = 0.0) -> Passage:
+        return Passage(*self.meta[chunk_id], score=score)
+
+    def bm25(self, query: str, k: int = 50) -> list[Passage]:
+        scores = self._bm25.get_scores(tokenize(query))
+        top = np.argsort(-scores, kind="stable")[:k]
+        return [self.passage(int(self.ids[i]), float(scores[i])) for i in top]
+
+
+def pg_fts(conn, collection: str, query: str, k: int = 50) -> list[tuple]:
+    """Postgres full-text (ts_rank_cd over OR-ed terms). Not true BM25."""
+    terms = [t for t in tokenize(query) if len(t) > 1]
+    if not terms:
+        return []
+    q = " | ".join(terms)
+    return conn.execute(
+        """SELECT id, ts_rank_cd(tsv, to_tsquery('english', %s), 1) AS s
+           FROM chunks WHERE collection = %s
+             AND tsv @@ to_tsquery('english', %s)
+           ORDER BY s DESC, id LIMIT %s""", (q, collection, q, k)).fetchall()
+
+
+def vector(conn, collection: str, qvec, k: int = 50,
+           ef_search: int = 400) -> list[tuple]:
+    """pgvector HNSW search; the collection is a literal so the partial
+    index's predicate matches."""
+    conn.execute(f"SET hnsw.ef_search = {int(ef_search)}")
+    stmt = sql.SQL(
+        """SELECT id, 1 - (embedding <=> %s) AS s FROM chunks
+           WHERE collection = {} ORDER BY embedding <=> %s LIMIT %s"""
+    ).format(sql.Literal(collection))
+    return conn.execute(stmt, (qvec, qvec, k)).fetchall()
+
+
+def rrf(ranked_lists: list[list[int]], k: int = 60) -> list[tuple[int, float]]:
+    """Reciprocal rank fusion: score(d) = sum 1 / (k + rank)."""
+    scores: dict[int, float] = {}
+    for lst in ranked_lists:
+        for rank, cid in enumerate(lst, start=1):
+            scores[cid] = scores.get(cid, 0.0) + 1.0 / (k + rank)
+    return sorted(scores.items(), key=lambda x: (-x[1], x[0]))
