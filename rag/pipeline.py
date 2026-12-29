@@ -27,6 +27,8 @@ class RetrievalConfig:
         s = f"{self.collection.replace('/', '-')}.{self.method}"
         if self.rerank:
             s += f"+rr-{self.rerank}"
+            if self.rerank_depth != 50:
+                s += f"@{self.rerank_depth}"
         if self.lex_weight != 1.0:
             s += f"+w{self.lex_weight:g}"
         if self.per_doc_cap:

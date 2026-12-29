@@ -1,0 +1,8 @@
+.venv
+**/node_modules
+web/dist
+runs
+data/raw
+private
+.git
+reports

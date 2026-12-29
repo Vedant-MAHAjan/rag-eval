@@ -3,7 +3,7 @@
 Retrieval-augmented QA over a news corpus, with citations, a measured
 retrieval eval, and a streaming UI. Local models via Ollama, $0.
 
-Work in progress: retrieval, generation and ablations are measured; the app and reproducibility come next.
+Work in progress: measured end to end, with a working app; offline `make reproduce` and CI come next.
 
 ## Ablations (Phase 4)
 
@@ -20,6 +20,7 @@ I wrote down a prediction for each before running it; four were wrong.
 | embeddinggemma instead of nomic-embed-text | vector **+7.4** (p < 0.001), still 8 below BM25 | right |
 | Hybrid with embeddinggemma vs BM25 alone | 0.584 vs 0.584: a tie | right |
 | RRF weighted 2:1 towards BM25 vs BM25 alone | −1.3 (p = 0.002) | ~right |
+| bge rerank depth 20 vs 50 candidates (600-query subset) | −4.8 (p < 0.001); still +3.5 over BM25 | — |
 | At most 2 chunks per article in the top 10 | BM25 −2.3, hybrid −2.1, bge −1.4 (n.s.) | ✗ predicted +3 to +5 |
 
 Negative results worth keeping:
@@ -148,7 +149,50 @@ some queries missing all ten. Building with ef_construction 200 and
 searching with ef_search 400 brings that to 100% on a 200-query sample, so
 the chunking comparison isn't confounded by ANN loss.
 
-## Run it
+## The app
+
+FastAPI backend and a React (Vite) frontend. Answers stream token by token
+over server-sent events; each `[n]` becomes a chip that opens the cited
+passage, highlighted inside its article, with a link to the original. When
+the model abstains the UI shows a distinct **Not in the documents** state
+instead of an answer.
+
+```bash
+ollama pull nomic-embed-text && ollama pull qwen2.5:14b
+docker compose up        # http://localhost:8080 (first start ingests and downloads the reranker)
+```
+
+| | Native (`make serve` + `make web-dev`) | Docker (`docker compose up`) |
+|---|---|---|
+| Retrieval | hybrid + bge reranker over 50 candidates (the evaluated best: 79.4% correct) | hybrid + bge over 20 candidates (recall@10 −4.8 vs 50; answer accuracy not measured) |
+| Reranker runs on | Apple GPU, ~2.8 s | CPU, ~8 s |
+| Fast mode | `RAG_METHOD=bm25 RAG_RERANK=none` (the 74.1% config) | same variables |
+
+Ollama stays on the host for the GPU; the containers reach it at
+`host.docker.internal`.
+
+What happens when something fails (each path has a test in
+[tests/test_serve.py](tests/test_serve.py), and was checked against the
+running stack):
+
+| Failure | Behaviour |
+|---|---|
+| Embedder down or slow (>3 s) | BM25 only, with a notice in the UI |
+| Reranker slow (>15 s) or busy with another request | un-reranked results, with a notice; reranks never queue up |
+| Generator down | the retrieved passages, plus an explicit error |
+| No first token in 60 s, or 120 s total | timeout error; passages stay on screen |
+| More than 10 questions/min per client (burst 5) | HTTP 429 with `Retry-After` |
+| Question under 3 or over 1,000 characters | HTTP 422 |
+
+`GET /api/health` reports the index, embedder, generator and reranker
+separately. The rate limiter is in-memory, so it is per process: fine for
+one container, not for a fleet.
+
+Measured latency on the laptop: time to first token is dominated by
+prefill of ~2.6k prompt tokens on the 14B model (about 12 to 15 s); the
+answer itself streams in 2 to 3 s.
+
+## Run the evals
 
 ```bash
 make setup    # venv, Postgres + pgvector, datasets (checksummed)
@@ -158,7 +202,8 @@ make retrieval-report   # re-score stored runs into reports/phase2
 make test
 ```
 
-Needs Docker, Python 3.11, and Ollama with `nomic-embed-text`.
+Needs Docker, Python 3.11, and Ollama with `nomic-embed-text` and
+`qwen2.5:14b` (plus `embeddinggemma` for the embedder ablation).
 
 ## Data
 

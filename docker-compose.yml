@@ -1,3 +1,14 @@
+# docker compose up  ->  http://localhost:8080
+# Ollama runs on the host (GPU); containers reach it via host.docker.internal.
+x-app-env: &app-env
+  DATABASE_URL: postgresql://rag:rag@db:5432/rag
+  OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+  # Fast mode: RAG_METHOD=bm25 RAG_RERANK=none docker compose up
+  RAG_METHOD: ${RAG_METHOD:-hybrid}
+  RAG_RERANK: ${RAG_RERANK:-bge}
+  # CPU in Docker: depth 20 (~5 s) instead of the evaluated 50 (~12 s on CPU).
+  RAG_RERANK_DEPTH: ${RAG_RERANK_DEPTH:-20}
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -17,5 +28,37 @@ services:
       timeout: 3s
       retries: 30
 
+  bootstrap:
+    build: { context: ., dockerfile: docker/api/Dockerfile }
+    command: ["python", "-m", "serve.bootstrap"]
+    environment: *app-env
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: [cache:/cache, raw:/app/data/raw]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    build: { context: ., dockerfile: docker/api/Dockerfile }
+    environment: *app-env
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: [cache:/cache]
+    depends_on:
+      bootstrap: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/health')"]
+      interval: 5s
+      timeout: 6s
+      retries: 20
+
+  web:
+    build: { context: ., dockerfile: docker/web/Dockerfile }
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api: { condition: service_healthy }
+
 volumes:
   pgdata:
+  cache:
+  raw:

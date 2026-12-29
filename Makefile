@@ -6,11 +6,13 @@
 # make generation-report - score stored runs into reports/phase3/ (no model)
 # make ablations         - Phase 4 runs (Ollama; several hours)
 # make ablations-report  - score stored Phase 4 runs into reports/phase4/
+# make serve      - API on :8010 with the evaluated best config (needs Ollama)
+# make web-dev    - Vite dev server on :5173, proxying /api to :8010
 # make test    - unit tests (no database or model needed)
 PY := .venv/bin/python
 STRATEGIES := fixed sentence structure
 
-.PHONY: setup db fetch ingest test lint retrieval retrieval-report generation generation-report ablations ablations-report
+.PHONY: setup db fetch ingest test lint retrieval retrieval-report generation generation-report ablations ablations-report serve web-dev
 
 .venv:
 	python3.11 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
@@ -31,7 +33,7 @@ test: .venv
 	$(PY) -m pytest -q tests
 
 lint: .venv
-	.venv/bin/ruff check --line-length 79 rag tests data eval
+	.venv/bin/ruff check --line-length 79 rag tests data eval serve
 
 RUN := $(PY) -m eval.retrieval run
 REPORT := $(PY) -m eval.retrieval report
@@ -100,3 +102,9 @@ ablations-report: .venv
 		multihop-fixed.bm25.k16.qwen2.5-14b multihop-fixed.hybrid+rr-bge.k8.qwen2.5-14b \
 		multihop-structure.bm25.k12.qwen2.5-14b \
 		--out reports/phase4/generation.md
+
+serve: .venv
+	.venv/bin/uvicorn serve.app:app --port 8010
+
+web-dev:
+	cd web && npm install && npm run dev
