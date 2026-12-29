@@ -2,11 +2,13 @@
 # make ingest  - chunk + embed MultiHop-RAG with all three strategies (needs Ollama)
 # make retrieval        - Phase 2 retrieval runs (needs Ollama; bge rerank is slow)
 # make retrieval-report - score stored runs into reports/phase2/ (no model)
+# make generation        - Phase 3 runs on the 401-query sample (Ollama, ~2 h)
+# make generation-report - score stored runs into reports/phase3/ (no model)
 # make test    - unit tests (no database or model needed)
 PY := .venv/bin/python
 STRATEGIES := fixed sentence structure
 
-.PHONY: setup db fetch ingest test lint retrieval retrieval-report
+.PHONY: setup db fetch ingest test lint retrieval retrieval-report generation generation-report
 
 .venv:
 	python3.11 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
@@ -49,3 +51,14 @@ retrieval-report: .venv
 	$(REPORT) --ref scifact-fixed.bm25 scifact-fixed.bm25 scifact-fixed.vector \
 		scifact-fixed.hybrid scifact-fixed.hybrid+rr-minilm scifact-fixed.hybrid+rr-bge \
 		--out reports/phase2/scifact.md
+
+GEN := $(PY) -m eval.generation run
+RAG := multihop-fixed.bm25.k8.qwen2.5-14b
+
+generation: .venv
+	$(GEN) --closed-book
+	$(GEN) --method bm25 --k 8
+
+generation-report: .venv
+	$(PY) -m eval.gen_report --ref $(RAG) closedbook.qwen2.5-14b $(RAG) \
+		--out reports/phase3/generation.md
