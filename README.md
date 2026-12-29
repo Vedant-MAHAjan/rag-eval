@@ -289,6 +289,11 @@ make test
 Needs Docker, Python 3.11, and Ollama with `nomic-embed-text` and
 `qwen2.5:14b` (plus `embeddinggemma` for the embedder ablation).
 
+## Licence
+
+Code: [MIT](LICENSE). MultiHop-RAG is ODC-BY and SciFact CC-BY-SA-4.0;
+neither is redistributed here (`make setup` downloads them).
+
 ## Data
 
 - [MultiHop-RAG](https://huggingface.co/datasets/yixuantt/MultiHopRAG)
