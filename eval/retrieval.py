@@ -17,7 +17,7 @@ from rag import metrics, stats
 from rag.datasets import CORPORA
 from rag.pipeline import METHODS, RetrievalConfig, Retriever
 
-RUN_DIR = "runs/retrieval"
+RUN_DIR = os.environ.get("RAG_RETRIEVAL_RUNS", "runs/retrieval")
 DEPTH = 50
 
 
@@ -158,6 +158,7 @@ def main():
     r.add_argument("--method", default="hybrid", choices=METHODS)
     r.add_argument("--rerank")
     r.add_argument("--cap", type=int)
+    r.add_argument("--lex-weight", type=float, default=1.0)
     r.add_argument("--limit", type=int)
     r.add_argument("--sample", type=int,
                    help="seeded random subset of this many queries")
@@ -168,7 +169,8 @@ def main():
     a = ap.parse_args()
     if a.cmd == "run":
         run(RetrievalConfig(a.collection, a.method, rerank=a.rerank,
-                            per_doc_cap=a.cap), a.limit, a.sample)
+                            per_doc_cap=a.cap, lex_weight=a.lex_weight),
+            a.limit, a.sample)
     else:
         names = a.names or sorted(
             os.path.basename(p)[:-9]

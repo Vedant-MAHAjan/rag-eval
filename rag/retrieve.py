@@ -89,10 +89,12 @@ def vector(conn, collection: str, qvec, k: int = 50,
     return conn.execute(stmt, (qvec, qvec, k)).fetchall()
 
 
-def rrf(ranked_lists: list[list[int]], k: int = 60) -> list[tuple[int, float]]:
-    """Reciprocal rank fusion: score(d) = sum 1 / (k + rank)."""
+def rrf(ranked_lists: list[list[int]], k: int = 60,
+        weights: list[float] | None = None) -> list[tuple[int, float]]:
+    """Reciprocal rank fusion: score(d) = sum w / (k + rank)."""
+    weights = weights or [1.0] * len(ranked_lists)
     scores: dict[int, float] = {}
-    for lst in ranked_lists:
+    for w, lst in zip(weights, ranked_lists):
         for rank, cid in enumerate(lst, start=1):
-            scores[cid] = scores.get(cid, 0.0) + 1.0 / (k + rank)
+            scores[cid] = scores.get(cid, 0.0) + w / (k + rank)
     return sorted(scores.items(), key=lambda x: (-x[1], x[0]))

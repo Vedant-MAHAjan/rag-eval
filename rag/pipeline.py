@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import db
-from .embed import Embedder
+from .embed import Embedder, model_for
 from .rerank import Reranker
 from .retrieve import Collection, Passage, pg_fts, rrf, vector
 
@@ -20,12 +20,15 @@ class RetrievalConfig:
     rerank_depth: int = 50
     per_doc_cap: int | None = None
     rrf_k: int = 60
+    lex_weight: float = 1.0  # RRF weight of BM25 vs 1.0 for vector
 
     @property
     def name(self) -> str:
         s = f"{self.collection.replace('/', '-')}.{self.method}"
         if self.rerank:
             s += f"+rr-{self.rerank}"
+        if self.lex_weight != 1.0:
+            s += f"+w{self.lex_weight:g}"
         if self.per_doc_cap:
             s += f"+cap{self.per_doc_cap}"
         return s
@@ -39,7 +42,8 @@ class Retriever:
         self.conn = conn or db.connect(autocommit=True)
         self.coll = collection or Collection(cfg.collection, self.conn)
         needs_vec = cfg.method in ("vector", "hybrid")
-        self.embedder = embedder or (Embedder() if needs_vec else None)
+        self.embedder = embedder or (Embedder(model_for(cfg.collection))
+                                     if needs_vec else None)
         self.reranker = reranker or (Reranker(cfg.rerank)
                                      if cfg.rerank else None)
 
@@ -64,7 +68,8 @@ class Retriever:
                     for i, s in vector(self.conn, c.collection, q, c.depth)]
         if method == "hybrid":
             lex = [p.chunk_id for p in self.coll.bm25(query, c.depth)]
-            fused = rrf([lex, self._vector_ids(query)], c.rrf_k)
+            fused = rrf([lex, self._vector_ids(query)], c.rrf_k,
+                        [c.lex_weight, 1.0])
             return [self.coll.passage(i, s) for i, s in fused]
         raise ValueError(method)
 

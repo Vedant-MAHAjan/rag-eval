@@ -95,3 +95,19 @@ def test_paired_bootstrap_sign_and_null():
 def test_bootstrap_ci_contains_mean():
     m, lo, hi = stats.bootstrap_ci([0, 1] * 50)
     assert lo < m == 0.5 < hi
+
+
+def test_weighted_rrf_prefers_heavier_list():
+    fused = rrf([[1, 2], [2, 1]], k=60, weights=[2.0, 1.0])
+    assert fused[0][0] == 1
+
+
+def test_embedder_prefix_and_model_for():
+    from rag.embed import Embedder, model_for
+    assert model_for("multihop/fixed+embgemma") == "embeddinggemma"
+    assert model_for("multihop/fixed") == "nomic-embed-text"
+    e = Embedder.__new__(Embedder)
+    e.model = "embeddinggemma"
+    assert e._prefixed(["x"], "query") == ["task: search result | query: x"]
+    e.model = "nomic-embed-text"
+    assert e._prefixed(["x"], "document") == ["search_document: x"]

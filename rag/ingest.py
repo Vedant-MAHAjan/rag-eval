@@ -10,11 +10,13 @@ import time
 
 from . import chunking, db
 from .datasets import CORPORA
-from .embed import Embedder
+from .embed import Embedder, model_for
 
 
-def collection_name(corpus: str, strategy: str, prefix: bool) -> str:
-    return f"{corpus}/{strategy}" + ("" if prefix else "+noprefix")
+def collection_name(corpus: str, strategy: str, prefix: bool,
+                    variant: str = "") -> str:
+    return (f"{corpus}/{strategy}" + ("" if prefix else "+noprefix")
+            + variant)
 
 
 def upsert_docs(conn, corpus: str, docs) -> dict[str, int]:
@@ -51,11 +53,12 @@ def build_rows(docs, doc_ids, strategy: str, prefix: bool):
 
 
 def ingest(corpus: str, strategy: str, prefix: bool = True,
-           embedder: Embedder | None = None, batch: int = 256) -> dict:
+           embedder: Embedder | None = None, batch: int = 256,
+           variant: str = "") -> dict:
     load_docs, _ = CORPORA[corpus]
     docs = load_docs()
-    coll = collection_name(corpus, strategy, prefix)
-    embedder = embedder or Embedder()
+    coll = collection_name(corpus, strategy, prefix, variant)
+    embedder = embedder or Embedder(model_for(coll))
     t0 = time.time()
     with db.connect() as conn:
         doc_ids = upsert_docs(conn, corpus, docs)
@@ -101,8 +104,10 @@ def main():
     ap.add_argument("--strategy", default="fixed",
                     choices=chunking.STRATEGIES)
     ap.add_argument("--no-prefix", action="store_true")
+    ap.add_argument("--variant", default="", choices=["", "+embgemma"],
+                    help="collection suffix selecting another embedder")
     a = ap.parse_args()
-    ingest(a.corpus, a.strategy, prefix=not a.no_prefix)
+    ingest(a.corpus, a.strategy, prefix=not a.no_prefix, variant=a.variant)
 
 
 if __name__ == "__main__":

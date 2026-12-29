@@ -3,7 +3,61 @@
 Retrieval-augmented QA over a news corpus, with citations, a measured
 retrieval eval, and a streaming UI. Local models via Ollama, $0.
 
-Work in progress: retrieval and generation are measured; ablations and the app come next.
+Work in progress: retrieval, generation and ablations are measured; the app and reproducibility come next.
+
+## Ablations (Phase 4)
+
+Retrieval, all 2,255 answerable queries, each change against its own
+baseline (paired bootstrap; 95% CIs in [reports/phase4](reports/phase4/)).
+I wrote down a prediction for each before running it; four were wrong.
+
+| Change | Effect | Predicted |
+|---|---|---|
+| Structure-aware chunks vs fixed, at an equal 2,048-token budget | BM25 **+5.2** recall (p < 0.001); vector **+7.1** (p < 0.001) | right direction, I said +2 |
+| Same, at an equal k = 10 passages | BM25 −1.2 (p = 0.002): smaller passages hold less | — |
+| Sentence-window chunks vs fixed, at 2,048 tokens | +0.3 (p = 0.55): no difference | ✗ predicted worse |
+| Drop the "title (outlet)" prefix from indexed text | BM25 **−4.6**, vector **+4.0** (both p < 0.001) | ✗ wrong sign for vector |
+| embeddinggemma instead of nomic-embed-text | vector **+7.4** (p < 0.001), still 8 below BM25 | right |
+| Hybrid with embeddinggemma vs BM25 alone | 0.584 vs 0.584: a tie | right |
+| RRF weighted 2:1 towards BM25 vs BM25 alone | −1.3 (p = 0.002) | ~right |
+| At most 2 chunks per article in the top 10 | BM25 −2.3, hybrid −2.1, bge −1.4 (n.s.) | ✗ predicted +3 to +5 |
+
+Negative results worth keeping:
+- **Fusion never beat BM25 on this corpus**, whatever the embedder or
+  weight. The best it did was tie.
+- **The title prefix pulls in opposite directions.** It is the single
+  biggest help to BM25 (the questions name outlets) and a measurable harm
+  to vector search, so one index text is a compromise for hybrid.
+- **Diversity caps don't help.** My guess for MiniLM's failure was that it
+  piles one article into the top 10. Capping it at two per article raised
+  all@10 from 13.0% to 16.6% (p < 0.001) but left recall@10 unchanged and
+  still 10 points below hybrid without it, so that is a small part of the
+  story.
+- Chunk size matters more than chunk cleverness: compare at equal tokens,
+  or bigger chunks win at fixed k for free.
+
+Generation, same 401-query sample as Phase 3, each against BM25 top 8
+(74.1%). Δ is paired, exact McNemar. Full table:
+[reports/phase4/generation.md](reports/phase4/generation.md).
+
+| Change | Correct (answerable) | Abstains when it should | Abstains when it shouldn't | p50 | Δ | Predicted |
+|---|---|---|---|---|---|---|
+| BM25 top 4 | 62.5% | 93% | 22.9% | 8.6 s | **−11.6** (p < 0.001) | ✗ said −2 |
+| BM25 top 16 | 79.7% | 78% | 4.7% | 29.1 s | **+5.6** (p = 0.009) | ✗ said no change |
+| **Hybrid + bge reranker, top 8** | **79.4%** | **84%** | 6.3% | 19.0 s | **+5.3** (p = 0.026) | — |
+| Structure-aware chunks, top 12 (same ~2.9k tokens) | 74.8% | 87% | 7.0% | 18.8 s | +0.7 (p = 0.87) | right |
+
+- **How many passages the model sees matters mostly through abstention.**
+  With 4 passages it says "insufficient information" on 23% of answerable
+  questions; with 16, on 5%. But 16 passages also make it answer more of the
+  questions that have no answer (78% abstain vs 84%), at twice the latency.
+- **The reranker is the best trade.** Same accuracy as 16 passages, no loss
+  in abstention on unanswerable questions, +3.4 s instead of +13.5 s, and
+  the most citations that land on gold evidence (47.2% vs 42.5%).
+- **Not every retrieval gain reaches the answer.** Structure-aware chunks
+  put more evidence in context (61% vs 54% of gold facts) and changed
+  nothing measurable in answers.
+- Latency was measured while other jobs shared the laptop (p95 is noisy).
 
 ## Answer results (Phase 3)
 

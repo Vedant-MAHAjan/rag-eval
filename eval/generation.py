@@ -20,7 +20,7 @@ from rag.labels import covers
 from rag.llm import LLM
 from rag.pipeline import RetrievalConfig, Retriever
 
-RUN_DIR = "runs/generation"
+RUN_DIR = os.environ.get("RAG_GENERATION_RUNS", "runs/generation")
 
 
 def run_name(cfg: RetrievalConfig | None, k: int, model: str) -> str:
