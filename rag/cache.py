@@ -30,14 +30,23 @@ class Cache:
         self._lock = threading.Lock()
         self._db.execute("CREATE TABLE IF NOT EXISTS kv "
                          "(k TEXT PRIMARY KEY, v BLOB NOT NULL)")
+        # RAG_CACHE_RECORD=path logs every key read, to export a subset.
+        self._record = os.environ.get("RAG_CACHE_RECORD")
+
+    def _log(self, keys):
+        if self._record:
+            with open(self._record, "a") as f:
+                f.writelines(k + "\n" for k in keys)
 
     def get(self, k: str):
+        self._log([k])
         with self._lock:
             row = self._db.execute("SELECT v FROM kv WHERE k=?",
                                    (k,)).fetchone()
         return row[0] if row else None
 
     def get_many(self, keys: list[str]) -> dict:
+        self._log(keys)
         out = {}
         with self._lock:
             for i in range(0, len(keys), 500):

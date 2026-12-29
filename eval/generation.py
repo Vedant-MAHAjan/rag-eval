@@ -16,6 +16,7 @@ import numpy as np
 
 from eval.sample import dev_slice, stratified
 from rag import answers, generate, stats
+from rag.cache import CacheMiss
 from rag.labels import covers
 from rag.llm import LLM
 from rag.pipeline import RetrievalConfig, Retriever
@@ -41,11 +42,17 @@ def run(cfg: RetrievalConfig | None, k: int, llm: LLM,
     with gzip.open(path, "wt") as f:
         for i, q in enumerate(qs):
             t0 = time.perf_counter()
-            ps = retriever.search(q.text, k=k) if retriever else []
-            r_ms = (time.perf_counter() - t0) * 1000
-            msgs = (generate.messages(q.text, ps) if retriever
-                    else generate.closed_book_messages(q.text))
-            out = llm.chat(msgs)
+            try:
+                ps = retriever.search(q.text, k=k) if retriever else []
+                r_ms = (time.perf_counter() - t0) * 1000
+                msgs = (generate.messages(q.text, ps) if retriever
+                        else generate.closed_book_messages(q.text))
+                out = llm.chat(msgs)
+            except CacheMiss:
+                # Offline replay only: a changed input has no cached call.
+                f.write(json.dumps({"qid": q.qid, "cache_miss": True,
+                                    "text": None}) + "\n")
+                continue
             f.write(json.dumps({
                 "qid": q.qid, "qtype": q.qtype, "gold": q.answer,
                 "retrieval_ms": round(r_ms, 2), **out,

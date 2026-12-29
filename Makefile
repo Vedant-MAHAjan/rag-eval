@@ -8,11 +8,13 @@
 # make ablations-report  - score stored Phase 4 runs into reports/phase4/
 # make serve      - API on :8010 with the evaluated best config (needs Ollama)
 # make web-dev    - Vite dev server on :5173, proxying /api to :8010
+# make reproduce  - rebuild every report and replay the runs offline (no model)
+# make smoke      - CI gate: re-score + replay the first 60 queries offline
 # make test    - unit tests (no database or model needed)
 PY := .venv/bin/python
 STRATEGIES := fixed sentence structure
 
-.PHONY: setup db fetch ingest test lint retrieval retrieval-report generation generation-report ablations ablations-report serve web-dev
+.PHONY: setup db fetch ingest test lint retrieval retrieval-report generation generation-report ablations ablations-report serve web-dev reproduce smoke
 
 .venv:
 	python3.11 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
@@ -79,6 +81,7 @@ ablations: .venv
 	$(RUN) --method hybrid --lex-weight 2
 	$(RUN) --method hybrid --rerank bge --sample 600 --cap 2
 	$(RUN) --method hybrid --rerank minilm --cap 2
+	$(RUN) --method hybrid --rerank bge --rerank-depth 20 --sample 600
 	$(GEN) --method bm25 --k 4
 	$(GEN) --method bm25 --k 16
 	$(GEN) --method hybrid --rerank bge --k 8
@@ -97,7 +100,8 @@ ablations-report: .venv
 	$(REPORT) --ref $(MH).hybrid+rr-minilm $(MH).hybrid+rr-minilm $(MH).hybrid+rr-minilm+cap2 \
 		$(MH).hybrid --out reports/phase4/minilm_cap.md
 	$(REPORT) --ref $(MH).hybrid+rr-bge.s600 $(MH).hybrid+rr-bge.s600 \
-		$(MH).hybrid+rr-bge+cap2.s600 $(MH).bm25 --out reports/phase4/rerank_cap_s600.md
+		$(MH).hybrid+rr-bge+cap2.s600 $(MH).hybrid+rr-bge@20.s600 $(MH).bm25 \
+		--out reports/phase4/rerank_cap_s600.md
 	$(PY) -m eval.gen_report --ref $(RAG) $(RAG) multihop-fixed.bm25.k4.qwen2.5-14b \
 		multihop-fixed.bm25.k16.qwen2.5-14b multihop-fixed.hybrid+rr-bge.k8.qwen2.5-14b \
 		multihop-structure.bm25.k12.qwen2.5-14b \
@@ -108,3 +112,17 @@ serve: .venv
 
 web-dev:
 	cd web && npm install && npm run dev
+
+COMMITTED_CACHE := runs/cache-committed/calls.sqlite
+OFFLINE_ENV := RAG_CACHE_DIR=runs/cache-committed
+
+$(COMMITTED_CACHE): data/model_cache.sqlite.gz
+	mkdir -p runs/cache-committed && gunzip -c $< > $@
+
+reproduce: setup $(COMMITTED_CACHE)
+	$(PY) -m eval.reproduce score
+	$(OFFLINE_ENV) $(PY) -m eval.reproduce replay
+
+smoke: setup $(COMMITTED_CACHE)
+	$(PY) -m eval.reproduce score
+	$(OFFLINE_ENV) $(PY) -m eval.reproduce replay 60

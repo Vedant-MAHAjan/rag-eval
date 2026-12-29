@@ -1,0 +1,34 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      # No torch: the reranker loads lazily and tests never call it.
+      - run: python -m venv .venv && .venv/bin/pip install -q -r requirements-serve.txt pytest ruff
+      - run: make lint
+      - run: .venv/bin/python -m pytest -q tests
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: cd web && npm ci && npm run build && npx oxlint src
+
+  eval-smoke:
+    # Re-scores every committed run, then replays the first 60 queries of each
+    # generation run offline from the committed model-call cache. A changed
+    # prompt or retrieval path misses the cache and fails here.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: python -m venv .venv && .venv/bin/pip install -q -r requirements-serve.txt
+      - run: make smoke
+        env:
+          OLLAMA_URL: http://127.0.0.1:9  # nothing listens: proves no model is called

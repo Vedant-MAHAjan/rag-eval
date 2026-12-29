@@ -1,64 +1,73 @@
-# rag-app (working name)
+# rag-eval
 
-Retrieval-augmented QA over a news corpus, with citations, a measured
-retrieval eval, and a streaming UI. Local models via Ollama, $0.
+**A question-answering app over 609 news articles that cites its sources,
+says "not in the documents" when it should, and has every design choice
+measured.**
 
-Work in progress: measured end to end, with a working app; offline `make reproduce` and CI come next.
+Ask a question; it retrieves passages (BM25 + vectors in Postgres/pgvector,
+reranked by a cross-encoder), streams an answer from a local 14B model,
+and turns each citation into a chip that opens the source passage. The
+harder part was the evaluation: what actually helps, by how much, and
+what doesn't.
 
-## Ablations (Phase 4)
+Independent personal project. Local models via Ollama (qwen2.5:14b,
+nomic-embed-text), $0. Evaluated on the public
+[MultiHop-RAG](https://huggingface.co/datasets/yixuantt/MultiHopRAG)
+benchmark, not in production. Every number has a 95% CI and a paired
+significance test, and `make reproduce` rebuilds all of them offline from
+a committed model-call cache.
 
-Retrieval, all 2,255 answerable queries, each change against its own
-baseline (paired bootstrap; 95% CIs in [reports/phase4](reports/phase4/)).
-I wrote down a prediction for each before running it; four were wrong.
+![Demo: a cited answer, the source passage behind a citation chip, then a question the articles can't answer](docs/demo.gif)
 
-| Change | Effect | Predicted |
+*Real screenshots of the Docker build (hybrid + bge reranker). The first
+answer took 22 s; the last one shows 0.1 s because it was replayed from
+the cache.*
+
+## Results
+
+401-query sample (301 answerable, 100 with no answer in the corpus).
+"Correct" uses the dataset's own answer-matching rule. Δ is paired, exact
+McNemar, against BM25 top 8.
+
+| System | Correct (answerable) | Abstains when it should | Abstains when it shouldn't | p50 latency | Δ |
+|---|---|---|---|---|---|
+| Majority guess ("Yes", else "Sam Bankman-Fried") | 46.5% [40.9, 52.2] | — | — | — | −27.6 (p < 0.001) |
+| Same model, no retrieval | 18.9% [14.6, 23.3] | 67% | 76% | 0.7 s | −55.1 (p < 0.001) |
+| RAG: BM25, top 8 | 74.1% [69.1, 78.7] | 84% | 10% | 15.6 s | — |
+| RAG: BM25, top 16 | 79.7% [75.1, 84.1] | 78% | 5% | 29.1 s | +5.6 (p = 0.009) |
+| **RAG: hybrid + bge reranker, top 8** | **79.4%** [74.8, 83.7] | **84%** | 6% | 19.0 s | **+5.3** (p = 0.026) |
+
+Retrieval, all 2,255 answerable queries (recall@10 = share of a question's
+evidence facts in the top 10 passages):
+
+| Retriever | recall@10 | Δ vs BM25 |
 |---|---|---|
-| Structure-aware chunks vs fixed, at an equal 2,048-token budget | BM25 **+5.2** recall (p < 0.001); vector **+7.1** (p < 0.001) | right direction, I said +2 |
-| Same, at an equal k = 10 passages | BM25 −1.2 (p = 0.002): smaller passages hold less | — |
-| Sentence-window chunks vs fixed, at 2,048 tokens | +0.3 (p = 0.55): no difference | ✗ predicted worse |
-| Drop the "title (outlet)" prefix from indexed text | BM25 **−4.6**, vector **+4.0** (both p < 0.001) | ✗ wrong sign for vector |
-| embeddinggemma instead of nomic-embed-text | vector **+7.4** (p < 0.001), still 8 below BM25 | right |
-| Hybrid with embeddinggemma vs BM25 alone | 0.584 vs 0.584: a tie | right |
-| RRF weighted 2:1 towards BM25 vs BM25 alone | −1.3 (p = 0.002) | ~right |
-| bge rerank depth 20 vs 50 candidates (600-query subset) | −4.8 (p < 0.001); still +3.5 over BM25 | — |
-| At most 2 chunks per article in the top 10 | BM25 −2.3, hybrid −2.1, bge −1.4 (n.s.) | ✗ predicted +3 to +5 |
+| **BM25** | 0.584 [0.570, 0.597] | — |
+| Vector (nomic-embed-text) | 0.427 [0.413, 0.440] | −15.7 (p < 0.001) |
+| Hybrid (reciprocal rank fusion) | 0.554 [0.540, 0.567] | −3.0 (p < 0.001) |
+| Hybrid + bge-reranker-v2-m3 (600-query subset) | **0.656** [0.630, 0.682] | **+8.3** (p < 0.001) |
 
-Negative results worth keeping:
-- **Fusion never beat BM25 on this corpus**, whatever the embedder or
-  weight. The best it did was tie.
-- **The title prefix pulls in opposite directions.** It is the single
-  biggest help to BM25 (the questions name outlets) and a measurable harm
-  to vector search, so one index text is a compromise for hybrid.
-- **Diversity caps don't help.** My guess for MiniLM's failure was that it
-  piles one article into the top 10. Capping it at two per article raised
-  all@10 from 13.0% to 16.6% (p < 0.001) but left recall@10 unchanged and
-  still 10 points below hybrid without it, so that is a small part of the
-  story.
-- Chunk size matters more than chunk cleverness: compare at equal tokens,
-  or bigger chunks win at fixed k for free.
-
-Generation, same 401-query sample as Phase 3, each against BM25 top 8
-(74.1%). Δ is paired, exact McNemar. Full table:
-[reports/phase4/generation.md](reports/phase4/generation.md).
-
-| Change | Correct (answerable) | Abstains when it should | Abstains when it shouldn't | p50 | Δ | Predicted |
-|---|---|---|---|---|---|---|
-| BM25 top 4 | 62.5% | 93% | 22.9% | 8.6 s | **−11.6** (p < 0.001) | ✗ said −2 |
-| BM25 top 16 | 79.7% | 78% | 4.7% | 29.1 s | **+5.6** (p = 0.009) | ✗ said no change |
-| **Hybrid + bge reranker, top 8** | **79.4%** | **84%** | 6.3% | 19.0 s | **+5.3** (p = 0.026) | — |
-| Structure-aware chunks, top 12 (same ~2.9k tokens) | 74.8% | 87% | 7.0% | 18.8 s | +0.7 (p = 0.87) | right |
-
-- **How many passages the model sees matters mostly through abstention.**
-  With 4 passages it says "insufficient information" on 23% of answerable
-  questions; with 16, on 5%. But 16 passages also make it answer more of the
-  questions that have no answer (78% abstain vs 84%), at twice the latency.
-- **The reranker is the best trade.** Same accuracy as 16 passages, no loss
-  in abstention on unanswerable questions, +3.4 s instead of +13.5 s, and
-  the most citations that land on gold evidence (47.2% vs 42.5%).
+What I found:
+- **The baseline to beat is 46.5%, not 0.** Half the answers are yes/no.
+  RAG beats guessing by 28 points; the model alone, by 55.
+- **On news questions, BM25 beats vector search by 16 points** and RRF
+  fusion makes it *worse*. On SciFact the textbook order holds, so this is
+  the corpus, not a bug. The questions name outlets and people.
+- **The right reranker is the biggest single win**, in retrieval (+8.3) and
+  in answers (+5.3). A small MS MARCO reranker (MiniLM) instead *cuts*
+  recall by 13 points.
+- **More passages help mainly by stopping the model from giving up**
+  (wrong abstentions 23% at top 4, 10% at top 8, 5% at top 16), but at
+  top 16 it also answers more questions that have no answer.
 - **Not every retrieval gain reaches the answer.** Structure-aware chunks
-  put more evidence in context (61% vs 54% of gold facts) and changed
-  nothing measurable in answers.
-- Latency was measured while other jobs shared the laptop (p95 is noisy).
+  put 7 points more evidence in context and changed nothing measurable.
+- 5 of the predictions I wrote down before running the ablations were wrong; they
+  are marked ✗ below.
+
+Limitations: one corpus for answers (SciFact checks retrieval only), one
+generator, a 401-query sample, answer scoring by string rule (strict; no
+human labels, no LLM judge), and latency measured on a laptop that was
+running other jobs.
 
 ## Answer results (Phase 3)
 
@@ -149,6 +158,61 @@ some queries missing all ten. Building with ef_construction 200 and
 searching with ef_search 400 brings that to 100% on a 200-query sample, so
 the chunking comparison isn't confounded by ANN loss.
 
+## Ablations (Phase 4)
+
+Retrieval, all 2,255 answerable queries, each change against its own
+baseline (paired bootstrap; 95% CIs in [reports/phase4](reports/phase4/)).
+I wrote down a prediction for each before running it; four were wrong.
+
+| Change | Effect | Predicted |
+|---|---|---|
+| Structure-aware chunks vs fixed, at an equal 2,048-token budget | BM25 **+5.2** recall (p < 0.001); vector **+7.1** (p < 0.001) | right direction, I said +2 |
+| Same, at an equal k = 10 passages | BM25 −1.2 (p = 0.002): smaller passages hold less | — |
+| Sentence-window chunks vs fixed, at 2,048 tokens | +0.3 (p = 0.55): no difference | ✗ predicted worse |
+| Drop the "title (outlet)" prefix from indexed text | BM25 **−4.6**, vector **+4.0** (both p < 0.001) | ✗ wrong sign for vector |
+| embeddinggemma instead of nomic-embed-text | vector **+7.4** (p < 0.001), still 8 below BM25 | right |
+| Hybrid with embeddinggemma vs BM25 alone | 0.584 vs 0.584: a tie | right |
+| RRF weighted 2:1 towards BM25 vs BM25 alone | −1.3 (p = 0.002) | ~right |
+| bge rerank depth 20 vs 50 candidates (600-query subset) | −4.8 (p < 0.001); still +3.5 over BM25 | — |
+| At most 2 chunks per article in the top 10 | BM25 −2.3, hybrid −2.1, bge −1.4 (n.s.) | ✗ predicted +3 to +5 |
+
+Negative results worth keeping:
+- **Fusion never beat BM25 on this corpus**, whatever the embedder or
+  weight. The best it did was tie.
+- **The title prefix pulls in opposite directions.** It is the single
+  biggest help to BM25 (the questions name outlets) and a measurable harm
+  to vector search, so one index text is a compromise for hybrid.
+- **Diversity caps don't help.** My guess for MiniLM's failure was that it
+  piles one article into the top 10. Capping it at two per article raised
+  all@10 from 13.0% to 16.6% (p < 0.001) but left recall@10 unchanged and
+  still 10 points below hybrid without it, so that is a small part of the
+  story.
+- Chunk size matters more than chunk cleverness: compare at equal tokens,
+  or bigger chunks win at fixed k for free.
+
+Generation, same 401-query sample as Phase 3, each against BM25 top 8
+(74.1%). Δ is paired, exact McNemar. Full table:
+[reports/phase4/generation.md](reports/phase4/generation.md).
+
+| Change | Correct (answerable) | Abstains when it should | Abstains when it shouldn't | p50 | Δ | Predicted |
+|---|---|---|---|---|---|---|
+| BM25 top 4 | 62.5% | 93% | 22.9% | 8.6 s | **−11.6** (p < 0.001) | ✗ said −2 |
+| BM25 top 16 | 79.7% | 78% | 4.7% | 29.1 s | **+5.6** (p = 0.009) | ✗ said no change |
+| **Hybrid + bge reranker, top 8** | **79.4%** | **84%** | 6.3% | 19.0 s | **+5.3** (p = 0.026) | — |
+| Structure-aware chunks, top 12 (same ~2.9k tokens) | 74.8% | 87% | 7.0% | 18.8 s | +0.7 (p = 0.87) | right |
+
+- **How many passages the model sees matters mostly through abstention.**
+  With 4 passages it says "insufficient information" on 23% of answerable
+  questions; with 16, on 5%. But 16 passages also make it answer more of the
+  questions that have no answer (78% abstain vs 84%), at twice the latency.
+- **The reranker is the best trade.** Same accuracy as 16 passages, no loss
+  in abstention on unanswerable questions, +3.4 s instead of +13.5 s, and
+  the most citations that land on gold evidence (47.2% vs 42.5%).
+- **Not every retrieval gain reaches the answer.** Structure-aware chunks
+  put more evidence in context (61% vs 54% of gold facts) and changed
+  nothing measurable in answers.
+- Latency was measured while other jobs shared the laptop (p95 is noisy).
+
 ## The app
 
 FastAPI backend and a React (Vite) frontend. Answers stream token by token
@@ -192,6 +256,26 @@ Measured latency on the laptop: time to first token is dominated by
 prefill of ~2.6k prompt tokens on the 14B model (about 12 to 15 s); the
 answer itself streams in 2 to 3 s.
 
+## Reproduce
+
+```bash
+make reproduce   # no model needed: Docker + Python 3.11
+```
+
+It downloads the datasets (checksummed), then:
+1. re-scores every committed run in [results/](results/) and checks that
+   each report in [reports/](reports/) comes out byte-identical;
+2. re-runs BM25 retrieval on all 2,255 queries and five generation runs
+   (closed book, BM25 top 4/8/16, hybrid + bge) with every model call
+   served from [data/model_cache.sqlite.gz](data/model_cache.sqlite.gz)
+   (14 MB). A cache miss is an error, so a changed prompt fails loudly.
+   BM25 paths must match exactly; the hybrid path reports how many
+   answers match, because a fresh HNSW index is built with random levels.
+
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the unit
+tests, lint, the frontend build and `make smoke` (the same check on the
+first 60 queries) on every push.
+
 ## Run the evals
 
 ```bash
@@ -224,3 +308,4 @@ Needs Docker, Python 3.11, and Ollama with `nomic-embed-text` and
 Every chunk keeps character offsets into its article, so relevance is
 scored by overlap with the dataset's evidence spans: all 981 distinct
 evidence facts land in some passage under every strategy.
+

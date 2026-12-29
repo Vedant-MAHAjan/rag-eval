@@ -35,7 +35,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="rag-app", lifespan=lifespan)
+app = FastAPI(title="rag-eval", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=S.CORS_ORIGINS,
                    allow_methods=["GET", "POST"], allow_headers=["*"])
 
