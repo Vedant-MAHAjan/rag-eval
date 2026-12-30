@@ -53,15 +53,31 @@ class Collection:
             raise ValueError(f"empty collection {name}")
         self.ids = np.array([r[0] for r in rows])
         self.meta = {r[0]: r[:9] for r in rows}
+        self.sources = np.array([r[3] or "" for r in rows])
+        self.dates = [r[4] for r in rows]
         self._bm25 = BM25Okapi([tokenize(r[9]) for r in rows])
 
     def passage(self, chunk_id: int, score: float = 0.0) -> Passage:
         return Passage(*self.meta[chunk_id], score=score)
 
-    def bm25(self, query: str, k: int = 50) -> list[Passage]:
+    def mask(self, sources=None, dates=None, days: int = 2) -> np.ndarray:
+        """Rows allowed by an outlet filter and/or a +-days date window."""
+        from .query_meta import near
+        m = np.ones(len(self.ids), dtype=bool)
+        if sources:
+            m &= np.isin(self.sources, list(sources))
+        if dates:
+            m &= np.array([near(d, dates, days) for d in self.dates])
+        return m
+
+    def bm25(self, query: str, k: int = 50,
+             mask: np.ndarray | None = None) -> list[Passage]:
         scores = self._bm25.get_scores(tokenize(query))
+        if mask is not None:
+            scores = np.where(mask, scores, -np.inf)
         top = np.argsort(-scores, kind="stable")[:k]
-        return [self.passage(int(self.ids[i]), float(scores[i])) for i in top]
+        return [self.passage(int(self.ids[i]), float(scores[i]))
+                for i in top if np.isfinite(scores[i])]
 
 
 def pg_fts(conn, collection: str, query: str, k: int = 50) -> list[tuple]:
@@ -78,10 +94,24 @@ def pg_fts(conn, collection: str, query: str, k: int = 50) -> list[tuple]:
 
 
 def vector(conn, collection: str, qvec, k: int = 50,
-           ef_search: int = 400) -> list[tuple]:
+           ef_search: int = 400, sources=None) -> list[tuple]:
     """pgvector HNSW search; the collection is a literal so the partial
     index's predicate matches."""
     conn.execute(f"SET hnsw.ef_search = {int(ef_search)}")
+    if sources:
+        # Iterative scan keeps going until k rows pass the outlet filter.
+        conn.execute("SET hnsw.iterative_scan = relaxed_order")
+        stmt = sql.SQL(
+            """WITH c AS MATERIALIZED (
+                 SELECT k.id, k.embedding <=> %s AS d FROM chunks k
+                 JOIN documents doc ON doc.id = k.doc_id
+                 WHERE k.collection = {} AND doc.source = ANY(%s)
+                 ORDER BY k.embedding <=> %s LIMIT %s)
+               SELECT id, 1 - d FROM c ORDER BY d, id"""
+        ).format(sql.Literal(collection))
+        rows = conn.execute(stmt, (qvec, list(sources), qvec, k)).fetchall()
+        conn.execute("SET hnsw.iterative_scan = off")
+        return rows
     stmt = sql.SQL(
         """SELECT id, 1 - (embedding <=> %s) AS s FROM chunks
            WHERE collection = {} ORDER BY embedding <=> %s LIMIT %s"""

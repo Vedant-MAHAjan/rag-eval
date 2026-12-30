@@ -30,10 +30,17 @@ GEN_RUNS = [  # (name, args for eval.generation run)
      ["--method", "bm25", "--k", "16"]),
     ("multihop-fixed.hybrid+rr-bge.k8.qwen2.5-14b",
      ["--method", "hybrid", "--rerank", "bge", "--k", "8"]),
+    ("multihop-fixed.bm25+meta-outlet+date+split-outlet.k8.qwen2.5-14b",
+     ["--method", "bm25", "--meta", "outlet+date", "--split", "outlet",
+      "--k", "8"]),
+    ("multihop-fixed.hybrid+rr-bge+meta-outlet+split-llm.k8.qwen2.5-14b",
+     ["--method", "hybrid", "--rerank", "bge", "--meta", "outlet",
+      "--split", "llm", "--k", "8"]),
 ]
 EXACT = {"closedbook.qwen2.5-14b", "multihop-fixed.bm25.k4.qwen2.5-14b",
          "multihop-fixed.bm25.k8.qwen2.5-14b",
-         "multihop-fixed.bm25.k16.qwen2.5-14b"}
+         "multihop-fixed.bm25.k16.qwen2.5-14b",
+         "multihop-fixed.bm25+meta-outlet+date+split-outlet.k8.qwen2.5-14b"}
 PY = sys.executable
 
 
@@ -50,7 +57,7 @@ def score() -> int:
     env = _env(RAG_RETRIEVAL_RUNS=f"{RESULTS}/retrieval",
                RAG_GENERATION_RUNS=f"{RESULTS}/generation")
     for target in ("retrieval-report", "generation-report",
-                   "ablations-report"):
+                   "ablations-report", "phase7-report"):
         subprocess.run(["make", "-s", target], env=env, check=True,
                        stdout=subprocess.DEVNULL)
     diff = subprocess.run(["git", "diff", "--stat", "--", "reports"],

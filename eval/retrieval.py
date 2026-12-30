@@ -160,6 +160,8 @@ def main():
     r.add_argument("--cap", type=int)
     r.add_argument("--lex-weight", type=float, default=1.0)
     r.add_argument("--rerank-depth", type=int, default=50)
+    r.add_argument("--meta", choices=["outlet", "outlet+date"])
+    r.add_argument("--split", choices=["outlet", "llm"])
     r.add_argument("--limit", type=int)
     r.add_argument("--sample", type=int,
                    help="seeded random subset of this many queries")
@@ -171,7 +173,8 @@ def main():
     if a.cmd == "run":
         run(RetrievalConfig(a.collection, a.method, rerank=a.rerank,
                             per_doc_cap=a.cap, lex_weight=a.lex_weight,
-                            rerank_depth=a.rerank_depth),
+                            rerank_depth=a.rerank_depth, meta=a.meta,
+                            split=a.split),
             a.limit, a.sample)
     else:
         names = a.names or sorted(

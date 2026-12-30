@@ -5,6 +5,7 @@
 """
 import glob
 import gzip
+import io
 import json
 import os
 import sys
@@ -26,8 +27,11 @@ def main(src: str, dst: str) -> None:
     os.makedirs(dst, exist_ok=True)
     for path in sorted(glob.glob(os.path.join(src, "*.jsonl.gz"))):
         out = os.path.join(dst, os.path.basename(path))
-        with gzip.open(path, "rt") as f, \
-                gzip.open(out, "wt", compresslevel=9) as g:
+        # mtime=0: identical content gives identical bytes, so no git churn.
+        with gzip.open(path, "rt") as f, open(out, "wb") as raw, \
+                gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=9,
+                              mtime=0) as gz, \
+                io.TextIOWrapper(gz, encoding="utf-8") as g:
             for line in f:
                 r = json.loads(line)
                 r["hits"] = trim(r["hits"])

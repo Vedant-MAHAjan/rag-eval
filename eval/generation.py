@@ -151,6 +151,8 @@ def main():
     r.add_argument("--method", default="bm25")
     r.add_argument("--rerank")
     r.add_argument("--cap", type=int)
+    r.add_argument("--meta", choices=["outlet", "outlet+date"])
+    r.add_argument("--split", choices=["outlet", "llm"])
     r.add_argument("--k", type=int, default=8)
     r.add_argument("--model", default=None)
     r.add_argument("--closed-book", action="store_true")
@@ -163,7 +165,8 @@ def main():
     if a.cmd == "run":
         llm = LLM(a.model) if a.model else LLM()
         cfg = None if a.closed_book else RetrievalConfig(
-            a.collection, a.method, rerank=a.rerank, per_doc_cap=a.cap)
+            a.collection, a.method, rerank=a.rerank, per_doc_cap=a.cap,
+            meta=a.meta, split=a.split)
         run(cfg, a.k, llm, a.limit, a.dev, a.tag)
     else:
         for n in a.names:

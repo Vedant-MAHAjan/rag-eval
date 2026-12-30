@@ -35,7 +35,9 @@ McNemar, against BM25 top 8.
 | Same model, no retrieval | 18.9% [14.6, 23.3] | 67% | 76% | 0.7 s | −55.1 (p < 0.001) |
 | RAG: BM25, top 8 | 74.1% [69.1, 78.7] | 84% | 10% | 15.6 s | — |
 | RAG: BM25, top 16 | 79.7% [75.1, 84.1] | 78% | 5% | 29.1 s | +5.6 (p = 0.009) |
-| **RAG: hybrid + bge reranker, top 8** | **79.4%** [74.8, 83.7] | **84%** | 6% | 19.0 s | **+5.3** (p = 0.026) |
+| RAG: hybrid + bge reranker, top 8 | 79.4% [74.8, 83.7] | 84% | 6% | 19.0 s | +5.3 (p = 0.026) |
+| RAG: hybrid + bge + outlet filter + LLM query split, top 8 | 81.4% [76.7, 85.7] | 86% | 1% | 23.3 s | +7.3 (p = 0.005) |
+| **RAG: BM25 + outlet/date filter + split per outlet, top 8** | **81.7%** [77.4, 86.0] | **88%** | 3% | **16.8 s** | **+7.6** (p < 0.001) |
 
 Retrieval, all 2,255 answerable queries (recall@10 = share of a question's
 evidence facts in the top 10 passages):
@@ -45,7 +47,9 @@ evidence facts in the top 10 passages):
 | **BM25** | 0.584 [0.570, 0.597] | — |
 | Vector (nomic-embed-text) | 0.427 [0.413, 0.440] | −15.7 (p < 0.001) |
 | Hybrid (reciprocal rank fusion) | 0.554 [0.540, 0.567] | −3.0 (p < 0.001) |
-| Hybrid + bge-reranker-v2-m3 (600-query subset) | **0.656** [0.630, 0.682] | **+8.3** (p < 0.001) |
+| Hybrid + bge-reranker-v2-m3 (600-query subset) | 0.656 [0.630, 0.682] | +8.3 (p < 0.001) |
+| BM25 + outlet/date filter + split per outlet | 0.666 [0.653, 0.679] | +8.2 (p < 0.001) |
+| Hybrid + bge + outlet filter + LLM query split (600-query subset) | **0.717** [0.693, 0.741] | **+14.4** (p < 0.001), vs BM25 on the same 600 |
 
 What I found:
 - **The baseline to beat is 46.5%, not 0.** Half the answers are yes/no.
@@ -61,6 +65,12 @@ What I found:
   top 16 it also answers more questions that have no answer.
 - **Not every retrieval gain reaches the answer.** Structure-aware chunks
   put 7 points more evidence in context and changed nothing measurable.
+- **Reading the outlet and date out of the question is worth as much as
+  the cross-encoder, for free.** BM25 restricted to the outlets a question
+  names, searched once per outlet, matches hybrid + bge in retrieval and in
+  answers (81.7% vs 79.4%, p = 0.31) at ~35 ms instead of 2.8 s. Caveat:
+  MultiHop-RAG's questions were generated from this metadata (97% of
+  evidence comes from a named outlet), so real users would gain less.
 - 5 of the predictions I wrote down before running the ablations were wrong; they
   are marked ✗ below.
 
@@ -68,6 +78,61 @@ Limitations: one corpus for answers (SciFact checks retrieval only), one
 generator, a 401-query sample, answer scoring by string rule (strict; no
 human labels, no LLM judge), and latency measured on a laptop that was
 running other jobs.
+
+## Metadata filtering and query splitting (Phase 7)
+
+Two ideas from a review of common RAG "project" patterns that fit the gaps
+measured above: time-based questions were the weakest type, and even with
+the reranker 60% of questions miss some evidence in the top 10.
+
+- **Outlet / date filter.** The question's outlets are matched against the
+  corpus's 49 source names (no LLM); retrieval is restricted to those
+  outlets, and articles within ±2 days of a named date get a second,
+  RRF-fused list.
+- **Split per outlet.** One retrieval per named outlet, merged round-robin.
+- **LLM split.** qwen2.5:14b rewrites the question into 1–4 search queries
+  (e.g. "Twitch revenue split TechCrunch" / "Beeper Mini plans
+  TechCrunch"); one retrieval each, merged round-robin. With the reranker,
+  the 50-candidate rerank budget is shared across the sub-queries.
+
+**The caveat first.** MultiHop-RAG's questions were written from article
+metadata: 97% of evidence articles come from an outlet the question names,
+and 79% of dated evidence is within a day of a date it names. These gains
+measure how much a system can exploit that, and real users name sources
+far less often.
+
+Retrieval (paired bootstrap; full tables in [reports/phase7](reports/phase7/)):
+
+| Change | recall@10 | Δ | Predicted |
+|---|---|---|---|
+| BM25 → + outlet filter (2,255 queries) | 0.584 → 0.622 | +3.8 (p < 0.001) | ✗ said +10 |
+| + date window | → 0.635 | +1.3 more; time-based questions +5.0 | right |
+| + split per outlet (instead of date) | → 0.657 | +3.5 over the filter | right |
+| all three | → 0.666 | +8.2 over BM25 | right |
+| BM25 + filter + split per outlet vs hybrid + bge (600) | 0.654 vs 0.656 | −0.2 (p = 0.84): **a tie at ~35 ms vs 2.8 s** | — |
+| LLM split vs split per outlet, BM25 (600) | 0.685 vs 0.654 | +3.1 (p = 0.004) | ✗ said ±2 |
+| LLM split vs split per outlet, with bge (600) | 0.717 vs 0.707 | +1.0 (p = 0.36) | right |
+| hybrid + bge → + filter + split per outlet (600) | 0.656 → 0.707 | +5.1 (p < 0.001) | ✗ said ~+8 |
+| hybrid + bge → + filter + LLM split (600) | 0.656 → 0.717 | +6.1 (p < 0.001) | — |
+
+Answers (401-query sample, paired McNemar):
+
+| System | Correct | Δ vs hybrid + bge (79.4%) | Abstains when it should | Wrongly abstains | p50 |
+|---|---|---|---|---|---|
+| hybrid + bge + filter + LLM split | 81.4% | +2.0 (p = 0.45) | 86% | 1.3% | 23.3 s |
+| BM25 + filter + date + split per outlet | 81.7% | +2.3 (p = 0.31) | 88% | 3.0% | 16.8 s |
+
+- **Neither beats the reranker significantly on answers** (I predicted
+  +3–4), and the two are level with each other (+0.3, p = 1.0). Against
+  plain BM25 both are clear wins: +7.3 (p = 0.005) and +7.6 (p < 0.001).
+- **The cheap pipeline is the practical winner:** same accuracy, the best
+  abstention on unanswerable questions, no cross-encoder, no extra LLM call,
+  and lower latency than either reranker config (16.8 s vs 19.0 and 23.3).
+- **Gains came from comparison questions, not time-based ones** (✗ I
+  predicted the opposite): comparison 71 → 77–80%, time-based 73 → 69–71%.
+- **Abstention on unanswerable questions went up, not down** (✗): filtered
+  passages from the right outlet that still lack the answer seem to make
+  "insufficient information" easier to say.
 
 ## Answer results (Phase 3)
 
@@ -265,11 +330,11 @@ make reproduce   # no model needed: Docker + Python 3.11
 It downloads the datasets (checksummed), then:
 1. re-scores every committed run in [results/](results/) and checks that
    each report in [reports/](reports/) comes out byte-identical;
-2. re-runs BM25 retrieval on all 2,255 queries and five generation runs
-   (closed book, BM25 top 4/8/16, hybrid + bge) with every model call
-   served from [data/model_cache.sqlite.gz](data/model_cache.sqlite.gz)
-   (14 MB). A cache miss is an error, so a changed prompt fails loudly.
-   BM25 paths must match exactly; the hybrid path reports how many
+2. re-runs BM25 retrieval on all 2,255 queries and seven generation runs
+   (closed book, BM25 top 4/8/16, hybrid + bge, and both Phase 7
+   pipelines) with every model call served from
+   [data/model_cache.sqlite.gz](data/model_cache.sqlite.gz) (18 MB). A cache miss is an error, so a changed prompt fails loudly.
+   BM25 paths must match exactly; hybrid paths report how many
    answers match, because a fresh HNSW index is built with random levels.
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the unit

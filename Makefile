@@ -10,11 +10,13 @@
 # make web-dev    - Vite dev server on :5173, proxying /api to :8010
 # make reproduce  - rebuild every report and replay the runs offline (no model)
 # make smoke      - CI gate: re-score + replay the first 60 queries offline
+# make phase7          - Phase 7 runs: metadata filters + query splitting (Ollama)
+# make phase7-report   - score stored Phase 7 runs into reports/phase7/
 # make test    - unit tests (no database or model needed)
 PY := .venv/bin/python
 STRATEGIES := fixed sentence structure
 
-.PHONY: setup db fetch ingest test lint retrieval retrieval-report generation generation-report ablations ablations-report serve web-dev reproduce smoke
+.PHONY: setup db fetch ingest test lint retrieval retrieval-report generation generation-report ablations ablations-report serve web-dev reproduce smoke phase7 phase7-report
 
 .venv:
 	python3.11 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
@@ -126,3 +128,38 @@ reproduce: setup $(COMMITTED_CACHE)
 smoke: setup $(COMMITTED_CACHE)
 	$(PY) -m eval.reproduce score
 	$(OFFLINE_ENV) $(PY) -m eval.reproduce replay 60
+
+BGE := $(MH).hybrid+rr-bge
+
+phase7: .venv
+	$(RUN) --method bm25 --meta outlet
+	$(RUN) --method bm25 --meta outlet+date
+	$(RUN) --method bm25 --meta outlet --split outlet
+	$(RUN) --method bm25 --meta outlet+date --split outlet
+	$(RUN) --method hybrid --meta outlet
+	$(RUN) --method bm25 --meta outlet --split llm --sample 600
+	$(RUN) --method hybrid --rerank bge --meta outlet --sample 600
+	$(RUN) --method hybrid --rerank bge --meta outlet --split outlet --sample 600
+	$(RUN) --method hybrid --rerank bge --meta outlet+date --split outlet --sample 600
+	$(RUN) --method hybrid --rerank bge --meta outlet --split llm --sample 600
+	$(GEN) --method hybrid --rerank bge --meta outlet --split llm --k 8
+	$(GEN) --method bm25 --meta outlet+date --split outlet --k 8
+
+phase7-report: .venv
+	$(REPORT) --ref $(MH).bm25 $(MH).bm25 $(MH).bm25+meta-outlet $(MH).bm25+meta-outlet+date \
+		$(MH).bm25+meta-outlet+split-outlet $(MH).bm25+meta-outlet+date+split-outlet \
+		$(MH).hybrid $(MH).hybrid+meta-outlet --out reports/phase7/retrieval_full.md
+	$(REPORT) --ref $(BGE).s600 $(BGE).s600 $(MH).bm25 $(MH).bm25+meta-outlet+split-outlet \
+		$(MH).bm25+meta-outlet+date+split-outlet $(MH).bm25+meta-outlet+split-llm.s600 \
+		$(BGE)+meta-outlet.s600 $(BGE)+meta-outlet+split-outlet.s600 \
+		$(BGE)+meta-outlet+date+split-outlet.s600 $(BGE)+meta-outlet+split-llm.s600 \
+		--out reports/phase7/retrieval_s600.md
+	$(REPORT) --ref $(MH).bm25+meta-outlet+split-outlet $(MH).bm25+meta-outlet+split-outlet \
+		$(MH).bm25+meta-outlet+split-llm.s600 --out reports/phase7/split_llm_vs_rule_bm25.md
+	$(REPORT) --ref $(BGE)+meta-outlet+split-outlet.s600 $(BGE)+meta-outlet+split-outlet.s600 \
+		$(BGE)+meta-outlet+split-llm.s600 $(BGE)+meta-outlet+date+split-outlet.s600 \
+		--out reports/phase7/split_llm_vs_rule_bge.md
+	$(PY) -m eval.gen_report --ref $(BGE).k8.qwen2.5-14b $(RAG) $(BGE).k8.qwen2.5-14b \
+		$(BGE)+meta-outlet+split-llm.k8.qwen2.5-14b \
+		multihop-fixed.bm25+meta-outlet+date+split-outlet.k8.qwen2.5-14b \
+		--out reports/phase7/generation.md
