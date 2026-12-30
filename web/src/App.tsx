@@ -143,8 +143,9 @@ function HealthDots({ h }: { h: Health | null }) {
   if (!h) return <div className="health"><Dot ok={false} label="API" /></div>
   return (
     <div className="health" title={`retrieval: ${h.method}${h.rerank !== 'none' ? ' + ' + h.rerank : ''}`}>
+      <span className="mode">{h.method === 'bm25' ? 'keyword + outlet filter' : h.rerank !== 'none' ? 'hybrid + reranker' : h.method}</span>
       <Dot ok={h.db} label="Index" />
-      <Dot ok={h.embedder} label="Embedder" />
+      {h.embedder !== null && <Dot ok={h.embedder} label="Embedder" />}
       <Dot ok={h.generator} label="Model" />
     </div>
   )

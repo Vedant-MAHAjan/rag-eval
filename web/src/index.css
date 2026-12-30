@@ -45,6 +45,7 @@ h1 { font-family: var(--serif); font-size: 28px; margin: 0; letter-spacing: -0.0
 .sub { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
 
 .health { display: flex; gap: 12px; font-size: 12px; color: var(--muted); }
+.health .mode { margin-right: 4px; }
 .dot { display: inline-flex; align-items: center; gap: 6px; }
 .dot i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .dot.ok i { background: var(--ok); }

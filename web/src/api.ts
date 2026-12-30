@@ -42,7 +42,7 @@ export type PassageDetail = {
 
 export type Health = {
   db: boolean
-  embedder: boolean
+  embedder: boolean | null  // null: not used by the server's config
   generator: boolean
   reranker: boolean
   method: string

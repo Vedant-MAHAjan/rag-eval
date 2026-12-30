@@ -2,6 +2,7 @@
 import asyncio
 import json
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -13,13 +14,26 @@ from serve.service import Service
 
 
 class FakeCollection:
+    """Odd ids from The Verge, even ids from TechCrunch."""
+
     def __init__(self):
-        self.ps = {i: Passage(i, f"doc{i}", f"Title {i}", "The Verge",
+        self.ps = {i: Passage(i, f"doc{i}", f"Title {i}",
+                              "The Verge" if i % 2 else "TechCrunch",
                               "2023-10-01", 0, 10, 50, f"text {i}")
                    for i in range(1, 30)}
+        self.ids = np.array(sorted(self.ps))
+        self.sources = np.array([self.ps[i].source for i in self.ids])
+        self.dates = [self.ps[i].published_at for i in self.ids]
 
-    def bm25(self, q, k=50):
-        return [self.ps[i] for i in sorted(self.ps)[:k]]
+    def mask(self, sources=None, dates=None, days=2):
+        m = np.ones(len(self.ids), dtype=bool)
+        if sources:
+            m &= np.isin(self.sources, list(sources))
+        return m
+
+    def bm25(self, q, k=50, mask=None):
+        ids = self.ids if mask is None else self.ids[mask]
+        return [self.ps[int(i)] for i in ids[:k]]
 
     def passage(self, i, score=0.0):
         return self.ps[i]
@@ -83,7 +97,7 @@ def test_stream_falls_back_to_bm25_and_maps_citations(monkeypatch):
     assert names[0] == "retrieval" and names[-1] == "done"
     assert "token" in names
     retrieval = ev[0][1]
-    assert retrieval["method"] == "bm25"
+    assert retrieval["method"].startswith("bm25+outlet")
     assert "Embedding service unavailable" in retrieval["notes"][0]
     done = ev[-1][1]
     assert done["answer"] == "Yes" and not done["abstained"]
@@ -156,7 +170,8 @@ def test_rerank_timeout_falls_back(monkeypatch):
     monkeypatch.setattr(S, "RERANK_TIMEOUT_S", 0.05)
     svc = _svc(monkeypatch, SlowReranker(0.3))
     _, info = asyncio.run(svc.retrieve("q?"))
-    assert info["method"] == "bm25"
+    assert info["method"].startswith("bm25")
+    assert "+rerank" not in info["method"]
     assert "Reranker unavailable" in info["notes"][0]
 
 
@@ -167,4 +182,28 @@ def test_busy_reranker_is_skipped_not_queued(monkeypatch):
     assert "Reranker busy" in info["notes"][0]
     svc._rr_busy.release()
     _, info = asyncio.run(svc.retrieve("q?"))
-    assert info["method"] == "bm25+rerank" and info["notes"] == []
+    assert info["method"].endswith("+rerank") and info["notes"] == []
+
+
+def test_default_pipeline_splits_by_named_outlet(monkeypatch):
+    monkeypatch.setattr(S, "METHOD", "bm25")
+    svc = Service(embedder=DownEmbedder(), llm=FakeLLM(),
+                  collection=FakeCollection())
+    ps, info = asyncio.run(svc.retrieve(
+        "Did The Verge and TechCrunch both report it?", k=4))
+    assert info["method"].startswith("bm25+outlet")
+    assert info["notes"] == []  # the embedder is never called
+    assert [p.source for p in ps] == ["The Verge", "TechCrunch"] * 2
+
+
+def test_health_marks_embedder_unused_in_bm25_mode(monkeypatch):
+    monkeypatch.setattr(S, "METHOD", "bm25")
+    svc = Service(embedder=DownEmbedder(), llm=FakeLLM(),
+                  collection=FakeCollection())
+    monkeypatch.setattr("serve.service.db.connect", _raise)
+    h = asyncio.run(svc.health())
+    assert h["embedder"] is None
+
+
+def _raise(*a, **k):
+    raise ConnectionError("no db in tests")

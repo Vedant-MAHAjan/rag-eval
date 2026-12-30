@@ -1,7 +1,10 @@
 """Retrieval + generation for the API, with timeouts and fallbacks.
 
+Default retrieval is BM25 with the outlet/date filter and one search per
+named outlet (no embedder, no reranker). With RAG_METHOD=hybrid:
+
 Degradation ladder:
-  embedder down or slow  -> BM25 only (lexical index is in memory)
+  embedder down or slow  -> that BM25 pipeline (lexical index is in memory)
   reranker slow / broken -> un-reranked candidates
   generator down         -> passages only, with an explicit error event
 """
@@ -16,6 +19,7 @@ from dataclasses import asdict
 from rag import db, generate
 from rag.embed import Embedder
 from rag.llm import LLM
+from rag.pipeline import RetrievalConfig, Retriever
 from rag.rerank import Reranker
 from rag.retrieve import Collection, Passage, rrf, vector
 
@@ -30,6 +34,16 @@ class Service:
                  collection: Collection | None = None):
         self.coll = collection or Collection(S.COLLECTION)
         self.embedder = embedder or Embedder(timeout=5.0, offline=False)
+        # The evaluated keyword pipeline, used directly or as the fallback.
+        meta = None if S.META == "none" else S.META
+        split = None if S.SPLIT == "none" else S.SPLIT
+        if split not in (None, "outlet"):
+            raise ValueError("the app supports RAG_SPLIT=outlet or none")
+        self.keyword = Retriever(
+            RetrievalConfig(S.COLLECTION, "bm25", meta=meta, split=split),
+            collection=self.coll)
+        self.keyword_label = "bm25" + (f"+{meta}" if meta else "") + (
+            "+split" if split else "")
         self.llm = llm or LLM(offline=False, timeout=S.TOTAL_TIMEOUT_S)
         self.reranker = reranker
         if self.reranker is None and S.RERANK != "none":
@@ -65,9 +79,12 @@ class Service:
         t0 = time.perf_counter()
         notes: list[str] = []
         depth = max(50, S.RERANK_DEPTH)
-        lexical = self.coll.bm25(question, depth)
-        used = "bm25"
-        cands: list[Passage] = lexical
+        used = self.keyword_label
+        if method == "bm25":
+            cands: list[Passage] = await asyncio.to_thread(
+                self.keyword.search, question, depth)
+        else:
+            lexical = self.coll.bm25(question, depth)
         if method in ("vector", "hybrid"):
             try:
                 ids = await asyncio.wait_for(
@@ -81,6 +98,8 @@ class Service:
                 used = method
             except Exception as e:  # noqa: BLE001
                 log.warning("vector search failed: %r", e)
+                cands = await asyncio.to_thread(
+                    self.keyword.search, question, depth)
                 notes.append("Embedding service unavailable: answered with "
                              "keyword search only.")
         if self.reranker is not None and not self._rr_busy.acquire(
@@ -172,7 +191,7 @@ class Service:
                 "truncated_after": hi < len(body)}
 
     async def health(self) -> dict:
-        out = {"db": False, "embedder": False, "generator": False,
+        out = {"db": False, "embedder": None, "generator": False,
                "reranker": self.reranker is not None}
         try:
             with db.connect() as conn:
@@ -181,8 +200,9 @@ class Service:
         except Exception as e:  # noqa: BLE001
             log.warning("db health check failed: %r", e)
         try:
-            out["embedder"] = await asyncio.wait_for(
-                asyncio.to_thread(self.embedder.available), 5)
+            if S.METHOD != "bm25":  # None = not used by this config
+                out["embedder"] = await asyncio.wait_for(
+                    asyncio.to_thread(self.embedder.available), 5)
         except Exception as e:  # noqa: BLE001
             log.warning("embedder health check failed: %r", e)
         out["generator"] = await asyncio.to_thread(self.llm.available)

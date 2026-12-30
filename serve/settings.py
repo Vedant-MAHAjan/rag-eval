@@ -7,9 +7,12 @@ def _env(name, default, cast=str):
 
 
 COLLECTION = _env("RAG_COLLECTION", "multihop/fixed")
-# Defaults = best measured config (Phase 4): hybrid + bge rerank, top 8.
-METHOD = _env("RAG_METHOD", "hybrid")
-RERANK = _env("RAG_RERANK", "bge")
+# Default = Phase 7's BM25 + outlet/date filter + split per outlet, top 8:
+# 81.7% correct, level with hybrid + bge (79.4%), no reranker or embedder.
+METHOD = _env("RAG_METHOD", "bm25")
+META = _env("RAG_META", "outlet+date")  # "none" to turn the filter off
+SPLIT = _env("RAG_SPLIT", "outlet")  # "none" to turn splitting off
+RERANK = _env("RAG_RERANK", "none")
 RERANK_DEPTH = _env("RAG_RERANK_DEPTH", 50, int)
 TOP_K = _env("RAG_TOP_K", 8, int)
 RETRIEVAL_TIMEOUT_S = _env("RAG_RETRIEVAL_TIMEOUT_S", 3.0, float)

@@ -288,14 +288,21 @@ instead of an answer.
 
 ```bash
 ollama pull nomic-embed-text && ollama pull qwen2.5:14b
-docker compose up        # http://localhost:8080 (first start ingests and downloads the reranker)
+docker compose up        # http://localhost:8080 (first start ingests the articles)
 ```
 
-| | Native (`make serve` + `make web-dev`) | Docker (`docker compose up`) |
-|---|---|---|
-| Retrieval | hybrid + bge reranker over 50 candidates (the evaluated best: 79.4% correct) | hybrid + bge over 20 candidates (recall@10 −4.8 vs 50; answer accuracy not measured) |
-| Reranker runs on | Apple GPU, ~2.8 s | CPU, ~8 s |
-| Fast mode | `RAG_METHOD=bm25 RAG_RERANK=none` (the 74.1% config) | same variables |
+The default is the Phase 7 keyword pipeline: BM25 restricted to the outlets
+the question names (plus a ±2-day date window), one search per outlet,
+top 8. It scored 81.7%, level with the reranker pipeline, and needs no
+embedder or cross-encoder at query time, so retrieval takes ~15 ms in
+Docker. I checked that the app returns exactly the passages that were
+evaluated (100 of 100 sample questions, identical top 8).
+
+| Mode | Set | Retrieval | Measured |
+|---|---|---|---|
+| **Default** | — | BM25 + outlet/date filter + split per outlet | 81.7% correct, ~15 ms retrieval |
+| Reranker | `RAG_METHOD=hybrid RAG_RERANK=bge RAG_META=none RAG_SPLIT=none` | hybrid + bge (50 candidates natively on the Apple GPU, ~2.8 s; 20 in Docker on CPU, ~8 s) | 79.4% at 50; the Docker depth-20 setup's answers were not measured |
+| Plain BM25 | `RAG_META=none RAG_SPLIT=none` | BM25 only | 74.1% |
 
 Ollama stays on the host for the GPU; the containers reach it at
 `host.docker.internal`.
@@ -306,7 +313,7 @@ running stack):
 
 | Failure | Behaviour |
 |---|---|
-| Embedder down or slow (>3 s) | BM25 only, with a notice in the UI |
+| Embedder down or slow (>3 s), in hybrid mode | the default keyword pipeline, with a notice in the UI (the default mode never calls the embedder) |
 | Reranker slow (>15 s) or busy with another request | un-reranked results, with a notice; reranks never queue up |
 | Generator down | the retrieved passages, plus an explicit error |
 | No first token in 60 s, or 120 s total | timeout error; passages stay on screen |
@@ -314,7 +321,7 @@ running stack):
 | Question under 3 or over 1,000 characters | HTTP 422 |
 
 `GET /api/health` reports the index, embedder, generator and reranker
-separately. The rate limiter is in-memory, so it is per process: fine for
+separately (the embedder as `null` when the mode doesn't use it). The rate limiter is in-memory, so it is per process: fine for
 one container, not for a fleet.
 
 Measured latency on the laptop: time to first token is dominated by

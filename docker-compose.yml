@@ -3,9 +3,13 @@
 x-app-env: &app-env
   DATABASE_URL: postgresql://rag:rag@db:5432/rag
   OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
-  # Fast mode: RAG_METHOD=bm25 RAG_RERANK=none docker compose up
-  RAG_METHOD: ${RAG_METHOD:-hybrid}
-  RAG_RERANK: ${RAG_RERANK:-bge}
+  # Default: BM25 + outlet/date filter + one search per named outlet (Phase 7,
+  # 81.7% correct). Reranker mode: RAG_METHOD=hybrid RAG_RERANK=bge
+  # RAG_META=none RAG_SPLIT=none docker compose up
+  RAG_METHOD: ${RAG_METHOD:-bm25}
+  RAG_META: ${RAG_META:-outlet+date}
+  RAG_SPLIT: ${RAG_SPLIT:-outlet}
+  RAG_RERANK: ${RAG_RERANK:-none}
   # CPU in Docker: depth 20 (~5 s) instead of the evaluated 50 (~12 s on CPU).
   RAG_RERANK_DEPTH: ${RAG_RERANK_DEPTH:-20}
 

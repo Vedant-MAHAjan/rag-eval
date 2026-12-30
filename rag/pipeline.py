@@ -47,7 +47,7 @@ class Retriever:
                  reranker: Reranker | None = None, conn=None,
                  collection: Collection | None = None):
         self.cfg = cfg
-        self.conn = conn or db.connect(autocommit=True)
+        self._conn = conn
         self.coll = collection or Collection(cfg.collection, self.conn)
         needs_vec = cfg.method in ("vector", "hybrid")
         self.embedder = embedder or (Embedder(model_for(cfg.collection))
@@ -62,6 +62,13 @@ class Retriever:
         if cfg.split == "llm":
             from .split import Splitter
             self.splitter = Splitter()
+
+    @property
+    def conn(self):
+        # Lazy: the BM25 path never touches the database.
+        if self._conn is None:
+            self._conn = db.connect(autocommit=True)
+        return self._conn
 
     def candidates(self, query: str, method: str | None = None,
                    sources=None, dates=None) -> list[Passage]:
